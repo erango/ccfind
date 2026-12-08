@@ -70,7 +70,9 @@ finds every session that ran there.
 
 With no query you get the most recent sessions across every directory. Browsing shows each
 session's **opening** prompt, which names the topic — unlike whatever `yes` happened to end it.
-Searching instead shows the prompt that **matched**, with the match highlighted.
+Searching instead shows the prompt that **matched**, with the match highlighted. When a session has
+several matching prompts, its row shows the newest one and counts the rest (`+3 more`);
+highlight it and up to five of the others unfold beneath it as a tree.
 
 Below, `-l` prints the plain list — the same rendering without the picker.
 

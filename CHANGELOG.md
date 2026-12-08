@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- A session with several matching prompts now says so: its row counts the others (`+3 more`),
+  and highlighting it unfolds up to five of them beneath it as a tree, newest first, each
+  scrolled so the match is in view. The tree gives way when the terminal is short. Matches
+  that come only from the folder name don't unfold, since they would list every prompt.
+
 ## 0.3.1
 
 - Fixed: prompts typed in Claude Code versions older than about 2.1.181 were never indexed.

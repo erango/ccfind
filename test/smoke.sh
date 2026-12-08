@@ -105,6 +105,16 @@ rows=$(CCFIND_NO_TUI=1 "$CCFIND" -l demo-multi 2>/dev/null | grep -cE '^ +[0-9]+
 [ "$rows" -le 1 ]
 check $? "a session with several matching prompts yields one row (got $rows)"
 
+# The highlighted session unfolds its other matching prompts as a tree.
+tree=$(CCFIND_TUI_FRAME=1 "$CCFIND" demo-multi 2>&1)
+case "$tree" in *"└─ "*"demo-multi one"*) check 0 "highlighted session unfolds its other matches" ;;
+                                         *) check 1 "highlighted session unfolds its other matches"; echo "$tree" ;; esac
+case "$tree" in *"+1 more"*) check 0 "a session row counts its other matches" ;;
+                          *) check 1 "a session row counts its other matches" ;; esac
+tree=$(CCFIND_TUI_FRAME=1 "$CCFIND" tmp/demo 2>&1)
+case "$tree" in *"└─ "*|*"more"*) check 1 "a folder-name match does not unfold every prompt"; echo "$tree" ;;
+                              *) check 0 "a folder-name match does not unfold every prompt" ;; esac
+
 # A short terminal must drop items rather than overflow it.
 tall=$(CCFIND_TUI_FRAME=1 LINES=40 "$CCFIND" widgets 2>&1 | wc -l | tr -d ' ')
 short=$(CCFIND_TUI_FRAME=1 LINES=9 "$CCFIND" widgets 2>&1 | wc -l | tr -d ' ')

@@ -11,7 +11,7 @@
 
 set -uo pipefail
 
-VERSION="0.3.1"
+VERSION="0.4.0"
 REPO="erango/ccfind"
 TAP="erango/tap/ccfind"
 
@@ -304,6 +304,8 @@ my $QRY   = $query;   # the live search string
 my $TOTAL = 0;        # matching sessions, before the -n cap
 my @ROWS;             # the ones actually on screen
 my $BODY  = 3;        # prompt lines shown per session
+my %EXTRA;            # session id -> its other matching prompts, newest first
+my $TREE  = 5;        # how many of those the highlighted session unfolds
 
 sub highlight {
     my ($s) = @_;
@@ -338,16 +340,59 @@ sub refilter {
         # oldest first, so dedupe keeps each session's opening prompt
         @hits = sort { $a->[1] cmp $b->[1] } @index;
     }
-    my (%seen, @out);
-    for my $r (@hits) { next if $seen{ $r->[3] }++; push @out, $r }
+    my (%seen, %said, @out);
+    %EXTRA = ();
+    for my $r (@hits) {
+        my $text = defined $r->[4] ? $r->[4] : '';
+        next if $said{ $r->[3] }{ lc $text }++;      # a repeated "yes" is one match
+        if ($seen{ $r->[3] }++) {
+            # a folder-name query matches every row; only text matches unfold
+            push @{ $EXTRA{ $r->[3] } }, $r if length $q && index(lc $text, lc $q) >= 0;
+            next;
+        }
+        push @out, $r;
+    }
     @out = sort { $b->[1] cmp $a->[1] } @out;
     $TOTAL = scalar @out;
     @ROWS  = $TOTAL > $limit ? @out[ 0 .. $limit - 1 ] : @out;
     $QRY   = $q;
 }
 
+# One line of prompt text, scrolled so the match is in view rather than cut off.
+sub snippet {
+    my ($t, $w) = @_;
+    $t = clean($t);
+    $t =~ s/\s+/ /g;
+    return $t if length($t) <= $w;
+    my $at = length($QRY) ? index(lc $t, lc $QRY) : -1;
+    my $from = 0;
+    if ($at + length($QRY) > $w - 1) {
+        $from = $at - int($w / 3);
+        $from = length($t) - ($w - 1) if $from > length($t) - ($w - 1);
+    }
+    my $len = $w - ($from > 0 ? 1 : 0);
+    my $s = substr($t, $from, $len);
+    $s = substr($s, 0, $len - 1) . "\x{2026}" if $from + $len < length($t);
+    return $from > 0 ? "\x{2026}$s" : $s;
+}
+
+# How the highlighted session's other matches unfold: how many are listed, and
+# whether a closing "N more" line follows. $room caps the lines it may take.
+sub tree_shape {
+    my ($row, $room) = @_;
+    my $n = scalar @{ $EXTRA{ $row->[3] } || [] };
+    my $shown = $n < $TREE ? $n : $TREE;
+    $shown = $room if $shown > $room;
+    $shown = 0 if $shown < 0;
+    my $more = $n > $shown ? 1 : 0;
+    $shown-- while $shown > 0 && $shown + $more > $room;
+    $more = 0 if $shown + $more > $room;
+    return ($shown, $more, $n);
+}
+
 sub item_lines {
-    my ($i, $row, $w, $sel) = @_;
+    my ($i, $row, $w, $sel, $room) = @_;
+    $room = 0 unless $sel && defined $room;
     my (undef, $ts, $cwd, undef, $text) = @$row;
     $text = '' unless defined $text;
     my $home = $ENV{HOME} // '';
@@ -356,10 +401,12 @@ sub item_lines {
     my ($head, $base) = $path =~ m{^(.*/)([^/]*)$} ? ($1, $2) : ('', $path);
     my ($rel, $clock) = ago($ts);
     my $stamp = length($clock) ? "$rel  $clock" : $rel;
+    my $nx = scalar @{ $EXTRA{ $row->[3] } || [] };
+    my $tag = $nx ? "+$nx more  " : "";
 
     # the index is printed in a 2-wide field, so measure what is actually drawn
     my $num = sprintf("%2d", $i);
-    my $pad = $w - 4 - length($num) - length($path) - length($stamp);
+    my $pad = $w - 4 - length($num) - length($path) - length($tag) - length($stamp);
     $pad = 1 if $pad < 1;
 
     # Block elements, not box-drawing: they fill the whole character cell, so a
@@ -368,15 +415,31 @@ sub item_lines {
     my $gut  = $sel ? c($C{SEL}, "\x{258C} ") : c($C{DIM}, "\x{258F} "); # half vs eighth block
 
     my @out = ($lead . c($C{NUM}, $num) . "  " . c($C{DIM}, $head) . c($C{DIR}, $base)
-               . (" " x $pad) . c($C{TIME}, $stamp));
+               . (" " x $pad) . c($C{DIM}, $tag) . c($C{TIME}, $stamp));
     push @out, "      " . $gut . highlight($_) for wrap(clean($text), $w - 8, $BODY);
+
+    # The highlighted session unfolds its other matches as a tree.
+    my ($shown, $more, $n) = tree_shape($row, $room);
+    my $xs = $EXTRA{ $row->[3] } || [];
+    for my $k (0 .. $shown - 1) {
+        my $x = $xs->[$k];
+        my $last = $k == $shown - 1 && !$more;
+        my ($xrel) = ago($x->[1]);
+        my $when = sprintf("%-7s", $xrel);
+        push @out, "      " . $gut . c($C{DIM}, $last ? "\x{2514}\x{2500} " : "\x{251C}\x{2500} ")
+                   . c($C{TIME}, $when) . "  "
+                   . highlight(snippet($x->[4], $w - 8 - 3 - length($when) - 2));
+    }
+    push @out, "      " . $gut . c($C{DIM}, "\x{2514}\x{2500} " . ($n - $shown) . " more in this session")
+        if $more;
     return @out;
 }
 
-sub item_height {   # header + prompt lines + the blank line after
-    my ($row, $w) = @_;
+sub item_height {   # header + prompt lines + any unfolded tree + the blank line after
+    my ($row, $w, $room) = @_;
     my $text = defined $row->[4] ? $row->[4] : '';
-    return 2 + scalar(wrap(clean($text), $w - 8, $BODY));
+    my ($shown, $more) = defined $room ? tree_shape($row, $room) : (0, 0);
+    return 2 + scalar(wrap(clean($text), $w - 8, $BODY)) + $shown + $more;
 }
 
 sub header_text {
@@ -424,7 +487,9 @@ sub screen_lines {
         $top = 0;
         push @lines, "  " . c($C{DIM}, "nothing matches - backspace to widen the search");
     } else {
-        my @h = map { item_height($ROWS[$_], $w) } 0 .. $#ROWS;
+        # the highlighted session may unfold into whatever room it leaves
+        my $room = $avail - item_height($ROWS[$sel], $w);
+        my @h = map { item_height($ROWS[$_], $w, $_ == $sel ? $room : undef) } 0 .. $#ROWS;
         my $fits = sub {
             my ($from) = @_;
             my ($sum, $end) = (0, $from);
@@ -440,7 +505,7 @@ sub screen_lines {
         $top++ while $top < $sel && $fits->($top) < $sel;
         $last = $fits->($top);
         for my $i ($top .. $last) {
-            push @lines, item_lines($i + 1, $ROWS[$i], $w, $i == $sel), "";
+            push @lines, item_lines($i + 1, $ROWS[$i], $w, $i == $sel, $room), "";
         }
         pop @lines if @lines && $lines[-1] eq "";
     }
