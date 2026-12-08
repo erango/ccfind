@@ -11,7 +11,7 @@
 
 set -uo pipefail
 
-VERSION="0.3.0"
+VERSION="0.3.1"
 REPO="erango/ccfind"
 TAP="erango/tap/ccfind"
 
@@ -20,6 +20,9 @@ ROOT="$CFG/projects"
 CACHE="$CFG/ccfind-cache"
 IDX="$CACHE/index.tsv"
 MAN="$CACHE/manifest.tsv"
+SCHEMA="$CACHE/schema"
+# Bump when the indexer starts keeping rows it used to drop, so caches rebuild.
+INDEX_SCHEMA=2
 LATEST="$CACHE/latest"
 
 LIMIT=20
@@ -159,7 +162,9 @@ update_check() {
 # ---------------------------------------------------------------- index refresh
 
 mkdir -p "$CACHE" || exit 1
+[ "$(cat "$SCHEMA" 2>/dev/null)" = "$INDEX_SCHEMA" ] || REINDEX=1
 [ "$REINDEX" -eq 1 ] && rm -f "$IDX" "$MAN"
+echo "$INDEX_SCHEMA" > "$SCHEMA"
 touch "$IDX" "$MAN"
 
 TMP=$(mktemp -d) || exit 1
@@ -194,10 +199,17 @@ def text:
   else ([.message.content[]? | select(.type == "text") | .text] | join(" "))
   end;
 fromjson? // empty
-| select(.type == "user" and (.origin.kind // "") == "human")
+| select(.type == "user")
+# Claude Code before ~2.1.181 wrote no origin, so a typed prompt there is a
+# user entry that is not a subagent, meta, compaction or command-output record.
+| (.origin == null) as $legacy
+| select((.origin.kind // "") == "human"
+         or ($legacy and (.isSidechain | not) and (.isMeta | not)
+             and (.isCompactSummary | not) and (.isVisibleInTranscriptOnly | not)))
 | . as $m
 | (text | gsub("\\s+"; " ")) as $t
 | select($t != "")
+| select(($legacy and ($t | test("^(<|\\[Request interrupted)"))) | not)
 | [input_filename, $m.timestamp, ($m.cwd // "?"), $m.sessionId, ($t | .[0:2000])]
 | @tsv
 EOF

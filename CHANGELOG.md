@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Fixed: prompts typed in Claude Code versions older than about 2.1.181 were never indexed.
+  Those versions wrote no `origin` field, and the indexer required `origin.kind == "human"`.
+  Origin-less user entries now count as typed prompts unless they are subagent, meta,
+  compaction or command-output records. The index rebuilds itself once after upgrading.
+
 ## 0.3.0
 
 Search moved into the picker.

@@ -24,6 +24,17 @@ cat > "$CLAUDE_CONFIG_DIR/projects/-tmp-demo/s1.jsonl" <<'JSON'
 not valid json at all
 JSON
 
+# Claude Code before ~2.1.181 wrote no origin field on any entry.
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/-tmp-legacy"
+cat > "$CLAUDE_CONFIG_DIR/projects/-tmp-legacy/s3.jsonl" <<'JSON'
+{"type":"user","timestamp":"2025-06-01T10:00:00.000Z","cwd":"/tmp/legacy","sessionId":"33333333-3333-3333-3333-333333333333","message":{"role":"user","content":"gizmo legacy typed prompt"}}
+{"type":"user","isMeta":true,"timestamp":"2025-06-01T10:01:00.000Z","cwd":"/tmp/legacy","sessionId":"33333333-3333-3333-3333-333333333333","message":{"role":"user","content":"gizmo meta caveat"}}
+{"type":"user","isCompactSummary":true,"timestamp":"2025-06-01T10:02:00.000Z","cwd":"/tmp/legacy","sessionId":"33333333-3333-3333-3333-333333333333","message":{"role":"user","content":"gizmo compaction summary"}}
+{"type":"user","timestamp":"2025-06-01T10:03:00.000Z","cwd":"/tmp/legacy","sessionId":"33333333-3333-3333-3333-333333333333","message":{"role":"user","content":"<local-command-stdout>gizmo stdout</local-command-stdout>"}}
+{"type":"user","isSidechain":true,"timestamp":"2025-06-01T10:04:00.000Z","cwd":"/tmp/legacy","sessionId":"44444444-4444-4444-4444-444444444444","message":{"role":"user","content":"gizmo subagent brief"}}
+{"type":"user","origin":{"kind":"task-notification"},"timestamp":"2025-06-01T10:05:00.000Z","cwd":"/tmp/legacy","sessionId":"55555555-5555-5555-5555-555555555555","message":{"role":"user","content":"gizmo task notification"}}
+JSON
+
 fails=0
 check() {
   if [ "$1" -eq 0 ]; then
@@ -54,6 +65,12 @@ case "$out" in *"/deploy prod"*) check 0 "slash commands render as typed" ;;
                               *) check 1 "slash commands render as typed"; echo "$out" ;; esac
 case "$out" in *"command-name"*) check 1 "no raw command XML leaks" ;;
                               *) check 0 "no raw command XML leaks" ;; esac
+
+out=$("$CCFIND" -l gizmo 2>&1)
+case "$out" in *"gizmo legacy typed prompt"*) check 0 "indexes prompts from logs without an origin" ;;
+                                           *) check 1 "indexes prompts from logs without an origin"; echo "$out" ;; esac
+case "$out" in *meta*|*compaction*|*stdout*|*subagent*|*notification*) check 1 "skips non-typed entries in origin-less logs"; echo "$out" ;;
+                                                                    *) check 0 "skips non-typed entries in origin-less logs" ;; esac
 
 "$CCFIND" --version | grep -qE '^ccfind [0-9]+\.[0-9]+\.[0-9]+$'
 check $? "--version prints a semver"
